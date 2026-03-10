@@ -198,8 +198,10 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                         quote! {
                             let #output = {
                                 let input_dims = #input.dims();
-                                let target_height = ((input_dims[2] as f64) * (#scales_name[2] as f64)) as usize;
-                                let target_width = ((input_dims[3] as f64) * (#scales_name[3] as f64)) as usize;
+                                let h = (input_dims[2] as f64) * (#scales_name[2] as f64);
+                                let target_height = if (h - h.round()).abs() < 1e-5 { h.round() } else { h.floor() } as usize;
+                                let w = (input_dims[3] as f64) * (#scales_name[3] as f64);
+                                let target_width = if (w - w.round()).abs() < 1e-5 { w.round() } else { w.floor() } as usize;
                                 burn::tensor::module::interpolate(
                                     #input,
                                     [target_height, target_width],
@@ -216,8 +218,10 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                                 let input_dims = #input.dims();
                                 let scales_data = #scales_name.to_data().convert::<f32>();
                                 let scales_array = scales_data.as_slice::<f32>().unwrap();
-                                let target_height = ((input_dims[2] as f64) * (scales_array[2] as f64)) as usize;
-                                let target_width = ((input_dims[3] as f64) * (scales_array[3] as f64)) as usize;
+                                let h = (input_dims[2] as f64) * (scales_array[2] as f64);
+                                let target_height = if (h - h.round()).abs() < 1e-5 { h.round() } else { h.floor() } as usize;
+                                let w = (input_dims[3] as f64) * (scales_array[3] as f64);
+                                let target_width = if (w - w.round()).abs() < 1e-5 { w.round() } else { w.floor() } as usize;
                                 burn::tensor::module::interpolate(
                                     #input,
                                     [target_height, target_width],
