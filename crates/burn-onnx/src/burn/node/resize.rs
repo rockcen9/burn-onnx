@@ -123,7 +123,42 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
             || matches!(&self.config.sizes, Some(ResizeSizes::Static(_)));
 
         if !has_runtime && has_static {
-            // Static resize - use the field
+            // For static scales, generate inline code with f64 rounding to avoid f32 precision
+            // loss. e.g. 3 * 1.6666666f32 truncates to 4 instead of rounding to 5.
+            if let Some(ResizeScales::Static(scales)) = &self.config.scales {
+                if scales.len() >= 2 {
+                    let scale_h = scales[0] as f64;
+                    let scale_w = scales[1] as f64;
+                    let mode = match self.config.mode {
+                        ResizeMode::Nearest => {
+                            quote! { burn::tensor::ops::InterpolateMode::Nearest }
+                        }
+                        ResizeMode::Linear => {
+                            quote! { burn::tensor::ops::InterpolateMode::Bilinear }
+                        }
+                        ResizeMode::Cubic => {
+                            quote! { burn::tensor::ops::InterpolateMode::Bicubic }
+                        }
+                    };
+                    let align_corners = self.config.coordinate_transformation_mode
+                        == onnx_ir::node::resize::CoordinateTransformMode::AlignCorners;
+                    return quote! {
+                        let #output = {
+                            let dims = #input.dims();
+                            let h_out = ((dims[2] as f64) * #scale_h).round() as usize;
+                            let w_out = ((dims[3] as f64) * #scale_w).round() as usize;
+                            burn::tensor::module::interpolate(
+                                #input,
+                                [h_out, w_out],
+                                burn::tensor::ops::InterpolateOptions::new(#mode)
+                                    .with_align_corners(#align_corners),
+                            )
+                        };
+                    };
+                }
+            }
+
+            // Static sizes — use the pre-built field.
             let field_name = syn::Ident::new(&self.name, proc_macro2::Span::call_site());
             quote! {
                 let #output = self.#field_name.forward(#input);
@@ -198,10 +233,8 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                         quote! {
                             let #output = {
                                 let input_dims = #input.dims();
-                                let h = (input_dims[2] as f64) * (#scales_name[2] as f64);
-                                let target_height = if (h - h.round()).abs() < 1e-5 { h.round() } else { h.floor() } as usize;
-                                let w = (input_dims[3] as f64) * (#scales_name[3] as f64);
-                                let target_width = if (w - w.round()).abs() < 1e-5 { w.round() } else { w.floor() } as usize;
+                                let target_height = ((input_dims[2] as f64) * (#scales_name[2] as f64)) as usize;
+                                let target_width = ((input_dims[3] as f64) * (#scales_name[3] as f64)) as usize;
                                 burn::tensor::module::interpolate(
                                     #input,
                                     [target_height, target_width],
@@ -218,10 +251,8 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                                 let input_dims = #input.dims();
                                 let scales_data = #scales_name.to_data().convert::<f32>();
                                 let scales_array = scales_data.as_slice::<f32>().unwrap();
-                                let h = (input_dims[2] as f64) * (scales_array[2] as f64);
-                                let target_height = if (h - h.round()).abs() < 1e-5 { h.round() } else { h.floor() } as usize;
-                                let w = (input_dims[3] as f64) * (scales_array[3] as f64);
-                                let target_width = if (w - w.round()).abs() < 1e-5 { w.round() } else { w.floor() } as usize;
+                                let target_height = ((input_dims[2] as f64) * (scales_array[2] as f64)) as usize;
+                                let target_width = ((input_dims[3] as f64) * (scales_array[3] as f64)) as usize;
                                 burn::tensor::module::interpolate(
                                     #input,
                                     [target_height, target_width],
